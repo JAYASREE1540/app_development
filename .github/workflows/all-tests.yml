@@ -1,0 +1,156 @@
+name: MARG All 4 Test Suites (Selenium, Appium, Security, Load)
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  selenium-e2e:
+    name: 1. Selenium Web E2E (300+ Tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Python & Node dependencies
+        run: |
+          pip install -r backend/requirements.txt
+          cd selenium-tests && npm ci
+
+      - name: Build Flutter Web & run Selenium E2E tests
+        run: |
+          flutter pub get
+          flutter build web
+          cd selenium-tests && node tests/login-tests.js
+
+      - name: Upload Selenium Excel Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selenium-excel-report
+          path: selenium-tests/reports/selenium-test-report.xlsx
+
+  appium-e2e:
+    name: 2. Appium Mobile Frontend E2E (300+ Tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Flutter & Appium test dependencies
+        run: |
+          flutter pub get
+          cd appium-tests && npm ci
+
+      - name: Run Appium / Mobile Frontend E2E Suite
+        run: |
+          cd appium-tests && node tests/marg-app-e2e.js
+
+      - name: Upload Appium Excel Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: appium-excel-report
+          path: appium-tests/reports/appium-test-report.xlsx
+
+  security-assessment:
+    name: 3. Security Assessment SAST/DAST (300+ Tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install backend & security assessment tools
+        run: |
+          pip install -r backend/requirements.txt openpyxl requests semgrep pip-audit
+
+      - name: Start Flask backend & run security assessment
+        run: |
+          python backend/app.py > backend/flask-sec.log 2>&1 &
+          BACKEND_PID=$!
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:5000/api/health >/dev/null; then
+              break
+            fi
+            sleep 0.5
+          done
+          python security-tests/run_security_assessment.py --base-url http://127.0.0.1:5000
+          kill $BACKEND_PID || true
+
+      - name: Upload Security Excel & Markdown Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-excel-reports
+          path: |
+            Vulnerability Test Results/endpoint-inventory.xlsx
+            Vulnerability Test Results/findings.xlsx
+            Vulnerability Test Results/security-test-report.xlsx
+            Vulnerability Test Results/security-review.md
+            Vulnerability Test Results/executive-summary.md
+            Vulnerability Test Results/dependency-report.md
+
+  load-baseline-test:
+    name: 4. Baseline Load Test (100 VUs x 60s, 300+ Cases)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install backend & load test dependencies
+        run: |
+          pip install -r backend/requirements.txt httpx openpyxl
+
+      - name: Start Flask backend & run 100-VU 60s Load Test
+        run: |
+          python backend/app.py > backend/flask-load.log 2>&1 &
+          BACKEND_PID=$!
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:5000/api/health >/dev/null; then
+              break
+            fi
+            sleep 0.5
+          done
+          python load-tests/run_load_test.py --base-url http://127.0.0.1:5000 --vus 100 --duration 60
+          kill $BACKEND_PID || true
+
+      - name: Upload Load Test Excel Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: load-test-excel-report
+          path: load-tests/reports/load-test-report.xlsx
+
+  bundle-all-excel-reports:
+    name: Consolidate All 4 Excel Test Reports
+    needs: [selenium-e2e, appium-e2e, security-assessment, load-baseline-test]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all individual Excel artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: all-reports
+
+      - name: Upload combined Excel reports archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: all-4-test-excel-reports
+          path: all-reports/**/*.xlsx

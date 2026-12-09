@@ -1,0 +1,93 @@
+name: Security Review
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  security-assessment:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Detect backend technology & install dependencies
+        run: |
+          if [ -f backend/requirements.txt ]; then
+            echo "BACKEND_STACK=python-flask" >> "$GITHUB_ENV"
+            python -m pip install --upgrade pip
+            pip install -r backend/requirements.txt openpyxl requests semgrep pip-audit
+          elif [ -f package.json ]; then
+            echo "BACKEND_STACK=nodejs" >> "$GITHUB_ENV"
+          elif [ -f pom.xml ]; then
+            echo "BACKEND_STACK=java-spring" >> "$GITHUB_ENV"
+          fi
+
+      - name: Run Semgrep SAST scan
+        continue-on-error: true
+        run: |
+          mkdir -p "Vulnerability Test Results"
+          semgrep --config auto backend/ --json -o "Vulnerability Test Results/semgrep.json" || true
+
+      - name: Run Trivy filesystem & dependency scan
+        uses: aquasecurity/trivy-action@0.28.0
+        continue-on-error: true
+        with:
+          scan-type: fs
+          scan-ref: .
+          format: json
+          output: Vulnerability Test Results/trivy.json
+
+      - name: Run Gitleaks secret scan
+        uses: gitleaks/gitleaks-action@v2
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run Python pip-audit dependency scan
+        continue-on-error: true
+        run: |
+          pip-audit -r backend/requirements.txt -f json -o "Vulnerability Test Results/pip-audit.json" || true
+
+      - name: Start Flask backend for non-destructive DAST & run security suite
+        env:
+          MARG_DISABLE_RATE_LIMIT: "0"
+        run: |
+          python backend/app.py > backend/flask-sec.log 2>&1 &
+          BACKEND_PID=$!
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:5000/api/health >/dev/null; then
+              break
+            fi
+            sleep 0.5
+          done
+          python security-tests/run_security_assessment.py --base-url http://127.0.0.1:5000
+          kill $BACKEND_PID || true
+
+      - name: Upload Security Assessment & Excel Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-review-reports
+          path: |
+            Vulnerability Test Results/security-review.md
+            Vulnerability Test Results/executive-summary.md
+            Vulnerability Test Results/dependency-report.md
+            Vulnerability Test Results/endpoint-inventory.xlsx
+            Vulnerability Test Results/findings.xlsx
+            Vulnerability Test Results/security-test-report.xlsx
+
+      - name: Publish GitHub Action Summary
+        if: always()
+        run: |
+          cat "Vulnerability Test Results/executive-summary.md" >> "$GITHUB_STEP_SUMMARY"

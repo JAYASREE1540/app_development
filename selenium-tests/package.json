@@ -1,0 +1,12 @@
+{
+  "name": "marg-selenium-tests",
+  "version": "1.0.0",
+  "description": "Selenium E2E tests for MARG web frontend (300+ test cases with Excel reporting)",
+  "scripts": {
+    "test": "node tests/login-tests.js"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0",
+    "selenium-webdriver": "^4.27.0"
+  }
+}

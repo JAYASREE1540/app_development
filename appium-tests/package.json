@@ -1,0 +1,12 @@
+{
+  "name": "marg-appium-tests",
+  "version": "1.0.0",
+  "description": "Appium E2E tests for MARG mobile app frontend (300+ test cases with Excel reporting)",
+  "scripts": {
+    "test": "node tests/marg-app-e2e.js"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0",
+    "webdriverio": "^9.0.0"
+  }
+}
